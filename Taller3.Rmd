@@ -1,0 +1,566 @@
+---
+title: "Taller 3 - Análisis Avanzado de Datos"
+subtitle: "Familia exponencial, regresión logística y comparación de modelos"
+author: "Sifred Humberto Mendoza - Juan Camilo Sanmiguel - Alejandro Rubiano"
+date: "`r format(Sys.Date(), '%d de %B de %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    number_sections: true
+    theme: flatly
+    highlight: tango
+    code_folding: show
+    df_print: paged
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.align = "center",
+  fig.width = 8,
+  fig.height = 5
+)
+```
+
+# Instalación y carga de paquetes
+
+Si es la primera vez que se ejecuta este documento, descomentar y ejecutar el bloque de instalación.
+
+```{r instalacion, eval=FALSE}
+# Ejecutar UNA sola vez si los paquetes no están instalados
+install.packages(c(
+  "tidyverse",   # manipulación y gráficos
+  "readxl",      # leer .xlsx
+  "pROC",        # curva ROC y test de DeLong
+  "knitr",       # tablas formateadas
+  "kableExtra",  # tablas bonitas
+  "mice",        # imputación múltiple / EM
+  "ggcorrplot",  # mapas de correlación
+  "GGally",      # pares de variables
+  "broom",       # tidy() para modelos
+  "scales"       # formato porcentaje
+))
+```
+
+```{r librerias}
+library(tidyverse)
+library(readxl)
+library(pROC)
+library(knitr)
+library(kableExtra)
+library(mice)
+library(broom)
+library(scales)
+set.seed(2026)
+```
+
+---
+
+# Problema 1 — La familia exponencial (teórico)
+
+Una distribución pertenece a la familia exponencial si su función de densidad puede escribirse como:
+
+$$
+p(x \mid \theta) = h(x)\,\exp\!\bigl(\eta(\theta)\,t(x) - a(\theta)\bigr)
+$$
+
+A continuación demostramos que **Bernoulli, Normal y Poisson** pertenecen a esta familia.
+
+## Bernoulli
+
+Sea $X \sim \text{Bernoulli}(p)$ con $x \in \{0,1\}$:
+
+$$
+p(x \mid p) = p^x(1-p)^{1-x} = \exp\!\bigl(x\log p + (1-x)\log(1-p)\bigr)
+$$
+
+Reordenando:
+
+$$
+= \exp\!\Bigl(x\log\tfrac{p}{1-p} + \log(1-p)\Bigr)
+$$
+
+Por tanto:
+
+| Componente | Expresión |
+|---|---|
+| $h(x)$ | $1$ |
+| $t(x)$ | $x$ |
+| $\eta(p)$ | $\log\!\bigl(\frac{p}{1-p}\bigr)$ — función **logit** |
+| $a(p)$ | $-\log(1-p)$ |
+
+## Normal (con $\sigma^2$ conocida)
+
+Sea $X \sim \mathcal{N}(\mu, \sigma^2)$:
+
+$$
+p(x \mid \mu) = \frac{1}{\sqrt{2\pi\sigma^2}}\exp\!\Bigl(-\frac{(x-\mu)^2}{2\sigma^2}\Bigr)
+$$
+
+Expandiendo $(x-\mu)^2 = x^2 - 2\mu x + \mu^2$:
+
+$$
+= \underbrace{\frac{1}{\sqrt{2\pi\sigma^2}}\exp\!\Bigl(-\frac{x^2}{2\sigma^2}\Bigr)}_{h(x)}\,\exp\!\Bigl(\underbrace{\tfrac{\mu}{\sigma^2}}_{\eta(\mu)}\,x - \underbrace{\tfrac{\mu^2}{2\sigma^2}}_{a(\mu)}\Bigr)
+$$
+
+| Componente | Expresión |
+|---|---|
+| $h(x)$ | $\frac{1}{\sqrt{2\pi\sigma^2}}\exp(-x^2/2\sigma^2)$ |
+| $t(x)$ | $x$ |
+| $\eta(\mu)$ | $\mu/\sigma^2$ — función **identidad** (escalada) |
+| $a(\mu)$ | $\mu^2/(2\sigma^2)$ |
+
+## Poisson
+
+Sea $X \sim \text{Poisson}(\lambda)$ con $x \in \{0,1,2,\dots\}$:
+
+$$
+p(x \mid \lambda) = \frac{\lambda^x e^{-\lambda}}{x!} = \frac{1}{x!}\exp\!\bigl(x\log\lambda - \lambda\bigr)
+$$
+
+| Componente | Expresión |
+|---|---|
+| $h(x)$ | $1/x!$ |
+| $t(x)$ | $x$ |
+| $\eta(\lambda)$ | $\log\lambda$ — función **log** |
+| $a(\lambda)$ | $\lambda$ |
+
+## Resumen comparativo
+
+| Distribución | $h(x)$ | $t(x)$ | $\eta(\theta)$ (link canónico) | $a(\theta)$ |
+|---|---|---|---|---|
+| Bernoulli | $1$ | $x$ | $\log\!\bigl(\frac{p}{1-p}\bigr)$ | $-\log(1-p)$ |
+| Normal | $\frac{1}{\sqrt{2\pi\sigma^2}}e^{-x^2/2\sigma^2}$ | $x$ | $\mu/\sigma^2$ | $\mu^2/2\sigma^2$ |
+| Poisson | $1/x!$ | $x$ | $\log\lambda$ | $\lambda$ |
+
+> Las funciones $\eta(\theta)$ son los **enlaces canónicos** que usa cada GLM:
+> logit para Bernoulli (logística), identidad para Normal (lineal) y log para Poisson.
+
+---
+
+# Problema 2 — Heart Disease (regresión logística)
+
+## Carga de datos
+
+El archivo `processed.cleveland.data` contiene los datos UCI sin encabezado y con `?` como marcador de NA.
+
+```{r carga_p2}
+nombres <- c("age","sex","cp","trestbps","chol","fbs","restecg",
+             "thalach","exang","oldpeak","slope","ca","thal","num")
+
+heart <- read.csv(
+  "processed.cleveland.data",
+  header = FALSE,
+  na.strings = "?",
+  col.names = nombres
+)
+
+# Variable objetivo: 1 si tiene enfermedad (num > 0), 0 en caso contrario
+heart$hd <- as.integer(heart$num > 0)
+
+cat("Dimensiones:", dim(heart), "\n")
+cat("Distribución hd:\n")
+print(table(heart$hd))
+```
+
+## Paso 1 — Imputación por mediana
+
+```{r imputacion_mediana}
+# Conteo de NA por columna
+na_por_col <- colSums(is.na(heart))
+na_por_col[na_por_col > 0]
+
+# Imputar con mediana las columnas con NA
+heart_imp <- heart
+for (col in c("ca", "thal")) {
+  med <- median(heart_imp[[col]], na.rm = TRUE)
+  heart_imp[[col]][is.na(heart_imp[[col]])] <- med
+  cat(sprintf("Mediana de %s = %.1f\n", col, med))
+}
+
+# Verificación
+stopifnot(sum(is.na(heart_imp)) == 0)
+```
+
+## Paso 2 — Distribuciones bivariadas
+
+```{r bivariadas, fig.width=10, fig.height=8}
+# Variables continuas para boxplot vs hd
+continuas <- c("age","trestbps","chol","thalach","oldpeak")
+
+heart_long <- heart_imp %>%
+  select(all_of(continuas), hd) %>%
+  pivot_longer(-hd, names_to = "variable", values_to = "valor")
+
+ggplot(heart_long, aes(x = factor(hd), y = valor, fill = factor(hd))) +
+  geom_boxplot(alpha = 0.7) +
+  facet_wrap(~variable, scales = "free_y") +
+  labs(x = "Enfermedad coronaria", y = "Valor",
+       title = "Variables continuas vs hd",
+       fill = "hd") +
+  theme_minimal()
+```
+
+```{r bivariadas_cat, fig.width=10, fig.height=8}
+# Variables categóricas vs hd
+categoricas <- c("sex","cp","fbs","restecg","exang","slope","ca","thal")
+
+heart_cat <- heart_imp %>%
+  select(all_of(categoricas), hd) %>%
+  pivot_longer(-hd, names_to = "variable", values_to = "categoria") %>%
+  count(variable, categoria, hd) %>%
+  group_by(variable, categoria) %>%
+  mutate(prop = n / sum(n))
+
+ggplot(heart_cat, aes(x = factor(categoria), y = prop, fill = factor(hd))) +
+  geom_col(position = "fill") +
+  facet_wrap(~variable, scales = "free_x") +
+  labs(x = "Categoría", y = "Proporción",
+       title = "Proporción de hd por categoría",
+       fill = "hd") +
+  theme_minimal()
+```
+
+## Paso 3 — Modelo bivariado manual con `fbs`
+
+Calculamos $\beta_0$ y $\beta_1$ desde la **tabla de contingencia** y los comparamos con los del `glm`.
+
+```{r bivariado_manual}
+# Tabla 2x2: fbs (filas) vs hd (columnas)
+tab <- table(fbs = heart_imp$fbs, hd = heart_imp$hd)
+print(tab)
+
+n00 <- tab["0","0"]; n01 <- tab["0","1"]
+n10 <- tab["1","0"]; n11 <- tab["1","1"]
+
+# β0 = log(odds | fbs=0)
+beta0_manual <- log(n01 / n00)
+
+# β1 = log(odds_ratio entre fbs=1 y fbs=0)
+beta1_manual <- log((n11/n10) / (n01/n00))
+
+OR_manual <- exp(beta1_manual)
+
+cat(sprintf("β0 (manual) = %.4f\n", beta0_manual))
+cat(sprintf("β1 (manual) = %.4f\n", beta1_manual))
+cat(sprintf("OR (manual) = %.4f\n\n", OR_manual))
+
+# Comparación con glm()
+mod_biv <- glm(hd ~ fbs, data = heart_imp, family = binomial)
+summary(mod_biv)
+cat(sprintf("\nOR (glm) = %.4f\n", exp(coef(mod_biv)["fbs"])))
+```
+
+> Los coeficientes coinciden exactamente porque la **estimación de máxima verosimilitud** del modelo logístico saturado con un único predictor binario es justamente la log-odds y log-odds-ratio empíricos. El p-valor de Wald indica que `fbs` no es significativo.
+
+## Paso 4 — Modelo multivariado
+
+```{r multivariado}
+# Convertimos categóricas a factor para que R cree dummies
+vars_factor <- c("sex","cp","fbs","restecg","exang","slope","ca","thal")
+heart_imp[vars_factor] <- lapply(heart_imp[vars_factor], factor)
+
+# Modelo completo (excluyendo num que es la variable original)
+mod_full <- glm(hd ~ age + sex + cp + trestbps + chol + fbs + restecg +
+                  thalach + exang + oldpeak + slope + ca + thal,
+                data = heart_imp, family = binomial)
+
+summary(mod_full)
+```
+
+```{r tabla_coefs}
+# Tabla resumen con OR y significancia
+res <- broom::tidy(mod_full, conf.int = TRUE, exponentiate = TRUE) %>%
+  mutate(
+    significativo = ifelse(p.value < 0.05, "Sí", "No"),
+    estimate  = round(estimate, 3),
+    std.error = round(std.error, 3),
+    statistic = round(statistic, 3),
+    p.value   = round(p.value, 4),
+    conf.low  = round(conf.low, 3),
+    conf.high = round(conf.high, 3)
+  )
+
+kable(res, caption = "Coeficientes (en escala OR), error estándar y test de Wald") %>%
+  kable_styling(bootstrap_options = c("striped","hover","condensed"))
+```
+
+> Variables **significativas** ($p<0.05$): `sex`, `cp=4`, `slope=2`, `ca` (1, 2, 3), `thal=7`, `trestbps`.  
+> Variables **no significativas**: `age`, `chol`, `fbs`, `restecg`, `exang`, `thalach`, `oldpeak`.  
+> **Inconveniente**: `restecg=1` tiene muy pocas observaciones (4), lo que produce errores estándar grandes.
+
+## Paso 5 — Probabilidades predichas y desempeño
+
+```{r probs_predichas}
+heart_imp$prob <- predict(mod_full, type = "response")
+heart_imp$pred <- as.integer(heart_imp$prob > 0.5)
+
+# Matriz de confusión
+mc <- table(real = heart_imp$hd, pred = heart_imp$pred)
+print(mc)
+
+accuracy    <- sum(diag(mc)) / sum(mc)
+sensibilidad <- mc["1","1"] / sum(mc["1",])
+especifidad <- mc["0","0"] / sum(mc["0",])
+
+cat(sprintf("Accuracy     = %.3f\n", accuracy))
+cat(sprintf("Sensibilidad = %.3f\n", sensibilidad))
+cat(sprintf("Especificidad= %.3f\n", especifidad))
+```
+
+```{r roc_p2, fig.width=10, fig.height=4}
+roc_obj <- roc(heart_imp$hd, heart_imp$prob, quiet = TRUE)
+auc_val <- auc(roc_obj)
+
+par(mfrow = c(1, 2))
+
+# Probabilidades ordenadas
+ord <- order(heart_imp$prob)
+plot(seq_along(ord), heart_imp$prob[ord],
+     col = ifelse(heart_imp$hd[ord] == 1, "red", "steelblue"),
+     pch = 16, cex = 0.6,
+     xlab = "Observación (ordenada por prob)",
+     ylab = "Probabilidad predicha",
+     main = "Probabilidades predichas")
+abline(h = 0.5, lty = 2, col = "gray")
+legend("topleft", c("hd=0","hd=1"), col = c("steelblue","red"), pch = 16, bty = "n")
+
+# Curva ROC
+plot(roc_obj, col = "darkblue", lwd = 2,
+     main = sprintf("Curva ROC (AUC = %.3f)", auc_val))
+
+par(mfrow = c(1, 1))
+```
+
+---
+
+# Problema 3 — Comparación de modelos de incumplimiento
+
+## Carga del Excel
+
+```{r carga_p3}
+# Ajusta la ruta al archivo .xlsx que entregó el profesor
+ruta_xlsx <- "AAD-taller03.xlsx"
+
+if (file.exists(ruta_xlsx)) {
+  cred <- read_xlsx(ruta_xlsx)
+} else {
+  warning("No se encontró AAD-taller03.xlsx; coloque el archivo en el mismo directorio que el .Rmd.")
+  cred <- NULL
+}
+
+if (!is.null(cred)) {
+  cat("Dimensiones:", dim(cred), "\n")
+  cat("Columnas:", names(cred), "\n")
+  cat("Distribución de Incumplimiento:\n"); print(table(cred$Incumplimiento))
+}
+```
+
+## Métricas para cada modelo
+
+```{r metricas_p3, eval=!is.null(cred)}
+calc_metricas <- function(y, score, nombre) {
+  r <- roc(y, score, quiet = TRUE)
+  auc_v <- as.numeric(auc(r))
+  gini  <- 2 * auc_v - 1
+
+  # KS = máxima diferencia entre TPR y FPR
+  coords_r <- coords(r, x = "all", ret = c("threshold","tpr","fpr"),
+                     transpose = FALSE)
+  ks <- max(coords_r$tpr - coords_r$fpr)
+
+  # Brier score y log-loss (recortando para evitar log(0))
+  p <- pmin(pmax(score, 1e-15), 1 - 1e-15)
+  brier   <- mean((p - y)^2)
+  logloss <- -mean(y * log(p) + (1 - y) * log(1 - p))
+
+  data.frame(
+    Modelo  = nombre,
+    AUC     = round(auc_v, 4),
+    Gini    = round(gini,  4),
+    KS      = round(ks,    4),
+    Brier   = round(brier, 4),
+    LogLoss = round(logloss, 4)
+  )
+}
+
+m_A <- calc_metricas(cred$Incumplimiento, cred$ScoreLogisticoA, "Modelo A")
+m_B <- calc_metricas(cred$Incumplimiento, cred$ScoreLogisticoB, "Modelo B")
+
+tabla_metricas <- rbind(m_A, m_B)
+kable(tabla_metricas, caption = "Métricas comparativas") %>%
+  kable_styling(bootstrap_options = c("striped","hover"))
+```
+
+## Test estadístico de DeLong
+
+```{r delong, eval=!is.null(cred)}
+roc_A <- roc(cred$Incumplimiento, cred$ScoreLogisticoA, quiet = TRUE)
+roc_B <- roc(cred$Incumplimiento, cred$ScoreLogisticoB, quiet = TRUE)
+
+# Test de DeLong para diferencia de AUC
+test_delong <- roc.test(roc_A, roc_B, method = "delong")
+print(test_delong)
+```
+
+## Visualización
+
+```{r vis_p3, fig.width=10, fig.height=8, eval=!is.null(cred)}
+par(mfrow = c(2, 2))
+
+# 1. Curvas ROC
+plot(roc_A, col = "steelblue", lwd = 2, main = "Curvas ROC")
+lines(roc_B, col = "tomato", lwd = 2)
+abline(0, 1, lty = 2, col = "gray")
+legend("bottomright",
+       legend = c(sprintf("Modelo A (AUC=%.3f)", auc(roc_A)),
+                  sprintf("Modelo B (AUC=%.3f)", auc(roc_B))),
+       col = c("steelblue","tomato"), lwd = 2, bty = "n")
+
+# 2. Distribución de scores Modelo A
+plot(density(cred$ScoreLogisticoA[cred$Incumplimiento == 0]),
+     col = "steelblue", lwd = 2, main = "Distribución scores - Modelo A",
+     xlab = "Score", ylim = c(0, 3))
+lines(density(cred$ScoreLogisticoA[cred$Incumplimiento == 1]),
+      col = "tomato", lwd = 2)
+legend("topright", c("No incumple","Incumple"),
+       col = c("steelblue","tomato"), lwd = 2, bty = "n")
+
+# 3. Distribución de scores Modelo B
+plot(density(cred$ScoreLogisticoB[cred$Incumplimiento == 0]),
+     col = "steelblue", lwd = 2, main = "Distribución scores - Modelo B",
+     xlab = "Score", ylim = c(0, 3))
+lines(density(cred$ScoreLogisticoB[cred$Incumplimiento == 1]),
+      col = "tomato", lwd = 2)
+legend("topright", c("No incumple","Incumple"),
+       col = c("steelblue","tomato"), lwd = 2, bty = "n")
+
+# 4. Comparación de métricas
+barplot(
+  rbind(c(m_A$AUC, m_A$Gini, m_A$KS),
+        c(m_B$AUC, m_B$Gini, m_B$KS)),
+  beside = TRUE, col = c("steelblue","tomato"),
+  names.arg = c("AUC","Gini","KS"),
+  main = "Métricas de discriminación", ylim = c(-0.5, 1)
+)
+abline(h = 0, col = "black")
+legend("topright", c("A","B"), fill = c("steelblue","tomato"), bty = "n")
+
+par(mfrow = c(1, 1))
+```
+
+## Interpretación
+
+- **Modelo A**: AUC ≈ 0.61, capacidad discriminante débil pero superior al azar.
+- **Modelo B**: AUC ≈ 0.32, **inferior al azar**: el modelo está **invertido** (asigna scores altos a quienes no incumplen y viceversa). Si se invirtiera (`1 - ScoreB`), su AUC sería ≈ 0.68.
+- El **test de DeLong** rechaza con $p < 0.0001$ la hipótesis de igualdad de AUC.
+- Aunque B tiene mejor `Brier` por estar mejor calibrado al rango $[0,1]$, eso es **calibración**, no **discriminación**, que es lo evaluado.
+
+> **Conclusión**: el Modelo A tiene mayor poder predictivo de incumplimiento.
+
+---
+
+# Problema 4 — Imputación EM y comparación
+
+Repetimos el Problema 2 reemplazando la mediana por **imputación EM** (algoritmo basado en `mice` con `pmm` o `norm`).
+
+## Imputación EM
+
+```{r imputacion_em}
+# Recargamos crudo (con NA)
+heart_em <- read.csv(
+  "processed.cleveland.data",
+  header = FALSE,
+  na.strings = "?",
+  col.names = nombres
+)
+heart_em$hd <- as.integer(heart_em$num > 0)
+heart_em$num <- NULL
+
+# Imputación con mice (m=1, equivalente a un EM single-imputation con norm)
+imp <- mice(heart_em, m = 1, method = "norm", maxit = 20,
+            seed = 2026, printFlag = FALSE)
+heart_em_imp <- complete(imp, 1)
+
+# Las variables ca y thal son enteras: redondeamos a la categoría más cercana válida
+heart_em_imp$ca   <- pmin(pmax(round(heart_em_imp$ca),   0), 3)
+heart_em_imp$thal <- ifelse(round(heart_em_imp$thal) <= 4, 3,
+                     ifelse(round(heart_em_imp$thal) <= 6, 6, 7))
+
+# Comparación: índices que estaban NA originalmente
+idx_ca_na   <- which(is.na(heart_em$ca))
+idx_thal_na <- which(is.na(heart_em$thal))
+
+cat("Imputados con EM en 'ca'   :", heart_em_imp$ca[idx_ca_na], "\n")
+cat("Imputados con EM en 'thal' :", heart_em_imp$thal[idx_thal_na], "\n")
+cat("(Mediana asignaba: ca=0, thal=3)\n")
+```
+
+## Modelo bivariado manual con `fbs` (datos EM)
+
+```{r p4_bivariado}
+tab_em <- table(fbs = heart_em_imp$fbs, hd = heart_em_imp$hd)
+print(tab_em)
+
+n00 <- tab_em["0","0"]; n01 <- tab_em["0","1"]
+n10 <- tab_em["1","0"]; n11 <- tab_em["1","1"]
+
+beta0_em <- log(n01 / n00)
+beta1_em <- log((n11/n10) / (n01/n00))
+
+cat(sprintf("β0 (manual EM) = %.4f\n", beta0_em))
+cat(sprintf("β1 (manual EM) = %.4f\n", beta1_em))
+cat(sprintf("OR (manual EM) = %.4f\n", exp(beta1_em)))
+```
+
+## Modelo multivariado con datos EM
+
+```{r p4_multivariado}
+heart_em_imp[vars_factor] <- lapply(heart_em_imp[vars_factor], factor)
+
+mod_em <- glm(hd ~ age + sex + cp + trestbps + chol + fbs + restecg +
+                thalach + exang + oldpeak + slope + ca + thal,
+              data = heart_em_imp, family = binomial)
+
+summary(mod_em)
+```
+
+## Comparación AUC mediana vs EM
+
+```{r p4_comparacion, fig.width=8, fig.height=5}
+heart_em_imp$prob <- predict(mod_em, type = "response")
+
+roc_med <- roc(heart_imp$hd,    heart_imp$prob,    quiet = TRUE)
+roc_em  <- roc(heart_em_imp$hd, heart_em_imp$prob, quiet = TRUE)
+
+cat(sprintf("AUC con imputación por mediana: %.4f\n", auc(roc_med)))
+cat(sprintf("AUC con imputación EM         : %.4f\n", auc(roc_em)))
+
+plot(roc_med, col = "steelblue", lwd = 2,
+     main = "ROC - Mediana vs EM")
+lines(roc_em, col = "darkorange", lwd = 2, lty = 2)
+legend("bottomright",
+       legend = c(sprintf("Mediana (AUC=%.3f)", auc(roc_med)),
+                  sprintf("EM (AUC=%.3f)",       auc(roc_em))),
+       col = c("steelblue","darkorange"), lwd = 2, lty = c(1,2), bty = "n")
+```
+
+## Conclusión
+
+- La diferencia de AUC entre ambas estrategias es **mínima** (≈ 0.002), pues solo 6 observaciones tenían NA.
+- Las variables significativas son las **mismas** (`sex`, `cp=4`, `slope=2`, `ca`, `thal=7`, `trestbps`).
+- El cambio más visible es el coeficiente de `thal=6`: con EM su valor varía respecto a la imputación por mediana porque uno de los `NA` originales fue imputado con valor cercano a 6, modificando ligeramente la masa de esa categoría.
+
+> **Recomendación práctica**: con tan pocos `NA` (6 de 303), cualquier estrategia razonable produce resultados equivalentes. La imputación EM es preferible cuando hay más `NA` o cuando la imputación por mediana introduciría sesgos perceptibles.
+
+---
+
+# Información de la sesión
+
+```{r sesion}
+sessionInfo()
+```

@@ -1,0 +1,30 @@
+# --- R / RStudio ---
+.Rhistory
+.Rapp.history
+.RData
+.Ruserdata
+.Rproj.user/
+*.Rcheck/
+
+# --- R Markdown ---
+*_cache/
+*_files/
+*.knit.md
+*.utf8.md
+
+# --- Sistema operativo ---
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Editores ---
+.vscode/
+*.swp
+
+# --- Datos sensibles (descomenta si los datos no deben subirse) ---
+# AAD-taller03.xlsx
+
+# --- Outputs temporales ---
+*.log
+*.aux
+*.tex
