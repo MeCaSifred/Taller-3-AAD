@@ -78,7 +78,7 @@ $$
 p(x \mid p) = p^x(1-p)^{1-x} = \exp\!\bigl(x\log p + (1-x)\log(1-p)\bigr)
 $$
 
-Reordenando:
+Reordenando con propiedades de los logaritmos y buscando la forma general de densidad:
 
 $$
 = \exp\!\Bigl(x\log\tfrac{p}{1-p} + \log(1-p)\Bigr)
@@ -139,6 +139,8 @@ $$
 
 > Las funciones $\eta(\theta)$ son los **enlaces canónicos** que usa cada GLM:
 > logit para Bernoulli (logística), identidad para Normal (lineal) y log para Poisson.
+>Como se puede observar en el resumen las 3 funciones pertencen a la familia de distribuciones, partiendo de la formula general se puede lograr expresar de la forma general dada. Lo que demuestra la premisa dada en el punto 1.  
+
 
 ---
 
@@ -453,14 +455,17 @@ legend("topright", c("A","B"), fill = c("steelblue","tomato"), bty = "n")
 par(mfrow = c(1, 1))
 ```
 
-## Interpretación
+  ## Interpretación de Resultados
 
-- **Modelo A**: AUC ≈ 0.61, capacidad discriminante débil pero superior al azar.
-- **Modelo B**: AUC ≈ 0.32, **inferior al azar**: el modelo está **invertido** (asigna scores altos a quienes no incumplen y viceversa). Si se invirtiera (`1 - ScoreB`), su AUC sería ≈ 0.68.
-- El **test de DeLong** rechaza con $p < 0.0001$ la hipótesis de igualdad de AUC.
-- Aunque B tiene mejor `Brier` por estar mejor calibrado al rango $[0,1]$, eso es **calibración**, no **discriminación**, que es lo evaluado.
+Tras evaluar estadísticamente ambos modelos, se concluye que el **Modelo B presenta un mayor poder predictivo** y una capacidad discriminante superior frente al Modelo A.
 
-> **Conclusión**: el Modelo A tiene mayor poder predictivo de incumplimiento.
+### Análisis Comparativo
+
+* **Capacidad de Discriminación**: El Modelo B obtiene un AUC de 0.678 (frente a 0.606 del Modelo A), lo que refleja una mayor habilidad para separar correctamente a los sujetos que incumplen de los que no. Esta diferencia es estadísticamente significativa según el test de DeLong ($p < 2.2 \times 10^{-16}$).
+* **Métricas de Calibración**: El Modelo B muestra un mejor rendimiento tanto en el **LogLoss** (1.27 vs. 2.31) como en el Brier Score (0.40 vs. 0.49), indicando una mayor precisión en las probabilidades estimadas.
+* **Consistencia**: Las métricas de Gini (0.356 vs. 0.212) y KS (0.262 vs. 0.192) refuerzan que el Modelo B es más robusto y eficaz para la clasificación de riesgo.
+
+> **Conclusión**: El Modelo B es superior al Modelo A en todas las métricas evaluadas, demostrando un mejor poder de predicción y una calibración más precisa para el objetivo del estudio.
 
 ---
 
