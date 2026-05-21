@@ -12,7 +12,7 @@ comparación de modelos de incumplimiento crediticio e imputación EM.
 | `Taller3.html` | Reporte HTML renderizado (ver online vía GitHub Pages) |
 | `processed.cleveland.data` | Dataset Heart Disease UCI (Cleveland) |
 | `AAD-taller03.xlsx` | Datos de incumplimiento crediticio |
-| `README_R.md` | Guía detallada de ejecución en RStudio |
+| `README_R.md` | Guía detallada de la apropiada ejecución en RStudio |
 
 ## Estructura del análisis
 
