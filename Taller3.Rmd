@@ -336,6 +336,15 @@ plot(roc_obj, col = "darkblue", lwd = 2,
      main = sprintf("Curva ROC (AUC = %.3f)", auc_val))
 
 par(mfrow = c(1, 1))
+
+## Análisis del Modelo Logístico Bivariado
+
+El cálculo manual del modelo logístico bivariado a partir de la tabla de contingencia entre *fbs* y *hd* reveló que los coeficientes obtenidos ($\beta_0 = -0.19$ y $\beta_1 = 0.14$) coinciden exactamente con los generados por `glm()`. Esto confirma un principio fundamental: ante un único predictor binario, la regresión logística no actúa como una "caja negra", sino que sus coeficientes representan el *log-odds* del grupo de referencia ($\beta_0$) y el *log-odds-ratio* entre ambos grupos ($\beta_1$), derivados directamente de los conteos observados.
+
+El *Odds Ratio* resultante ($OR = e^{0.14} \approx 1.15$) indica que tener el azúcar en sangre en ayunas elevado multiplica las *odds* de enfermedad coronaria por apenas 1.15. Sin embargo, el p-valor de Wald ($p \approx 0.66$) demuestra que este efecto no es estadísticamente significativo; no existe evidencia suficiente para afirmar que *fbs*, por sí sola, sea un predictor relevante de la enfermedad. 
+
+> **Conclusión**: Aunque la variable *fbs* ilustra perfectamente la mecánica del modelo logístico bivariado, no constituye un factor de riesgo significativo de forma aislada en este conjunto de datos.
+
 ```
 
 ---
